@@ -145,6 +145,7 @@ def hull_mask(points, width, height, margin):
         base = np.asarray(base_image)
     if margin:
         # 膨胀是对位姿误差、重建误差和稀疏采样误差的宽松补偿。
+        # ？
         if cv2 is not None:
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1))
             base = cv2.dilate(base, kernel)
@@ -200,6 +201,7 @@ def compute_pair_geometry(
     valid = (point_indices < len(point_ids)) & (point_ids[safe_indices] == ids)
     ids = ids[valid]
     xyz = point_xyz[point_indices[valid]]
+    # 投影map点到query图像，筛掉深度为负或落在图像外的点。
     quv, qz = project(xyz, qR, qt, query_camera)
     # query 视锥判定：深度必须为正，且投影点必须落在 query 图像边界内。
     keep = (qz > 0) & (quv[:, 0] >= 0) & (quv[:, 0] < query_camera.width) & (quv[:, 1] >= 0) & (quv[:, 1] < query_camera.height)
@@ -265,6 +267,7 @@ def compute_pair_masks(query_name, map_name, poses, map_model, query_camera, mar
         if map_image is None:
             raise ValueError(f"Map image {map_name} not found in {map_model}")
         map_camera = cameras[map_image.camera_id]
+        # 返回全图掩膜，跳过共视裁剪
         return (
             np.ones((query_camera.height, query_camera.width), dtype=bool),
             np.ones((map_camera.height, map_camera.width), dtype=bool),
@@ -428,7 +431,7 @@ def clear_model_cache():
     """释放紧凑 SfM 索引；应在 localize_sfm 加载 pycolmap 前调用。"""
     _read_model_cached.cache_clear()
 
-
+# warp.py 的批处理入口用于生成可视化中间结果，供人工检查共视裁剪效果。
 def process_pair(args, query_name, map_name, output_dir, model_data, query_camera):
     """为一个图像对生成可视化中间结果。
 
@@ -443,6 +446,7 @@ def process_pair(args, query_name, map_name, output_dir, model_data, query_camer
     map_cam = cameras[map_image.camera_id]
     qR, qt = parse_pose(args.poses, query_name)
     mR = qvec2rotmat(map_image.qvec)
+    # map_image.point3D_ids 是 COLMAP 的 2D 观测到 3D 点 ID 的关联表。
     ids = np.unique(map_image.point3D_ids[map_image.point3D_ids >= 0])
     xyz = np.asarray([points[int(pid)].xyz for pid in ids], dtype=float)
     quv, qz = project(xyz, qR, qt, query_camera)

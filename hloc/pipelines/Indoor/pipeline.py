@@ -1,7 +1,7 @@
-"""Localize Indoor_query_38_38 using only Indoor_map_51 poses and query intrinsics.
+"""Localize Aachen seed13_60pct queries using only database poses and query intrinsics.
 
-Query ground-truth poses in sparse/0/images.txt are read only after localization,
-inside evaluate(). This dataset has one shared query camera in cameras.txt.
+Query ground-truth poses in sparse/0/images.txt are used only for scoring after
+localization, inside evaluate().
 """
 
 import argparse
@@ -29,6 +29,7 @@ from hloc import (
 )
 from hloc.utils.io import list_h5_names
 from hloc.utils.read_write_model import qvec2rotmat, read_cameras_text, read_images_text
+from hloc.pipelines.Indoor.feature_h5 import repartition_features
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -203,7 +204,7 @@ def run(args):
     final_output = args.output_dir.resolve()
     for path in (map_output, query_output, final_output):
         path.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("TORCH_HOME", str(map_output / "torch_cache"))
+    # os.environ.setdefault("TORCH_HOME", str(map_output / "torch_cache"))
 
     map_names = {image.name for image in model_images(map_model).values()}
     if not map_names:
@@ -220,11 +221,20 @@ def run(args):
     retrieval_conf = extract_features.confs["megaloc"]
     feature_conf = extract_features.confs["superpoint_my"]
     matcher_conf = match_features.confs["superpoint+lightglue"]
-    # Keep map and query descriptors in their respective dataset directories.
-    map_local = extract_features.main(feature_conf, map_images, map_output, image_list=sorted(map_names))
-    map_global = extract_features.main(retrieval_conf, map_images, map_output, image_list=sorted(map_names))
-    query_local = extract_features.main(feature_conf, query_images, query_output, image_list=query_names)
-    query_global = extract_features.main(retrieval_conf, query_images, query_output, image_list=query_names)
+    if args.use_local_h5:
+        map_local, map_global, query_local, query_global = repartition_features(
+            args.local_h5_dir,
+            map_names,
+            query_names,
+            map_output,
+            query_output,
+        )
+    else:
+        # Keep map and query descriptors in their respective dataset directories.
+        map_local = extract_features.main(feature_conf, map_images, map_output, image_list=sorted(map_names))
+        map_global = extract_features.main(retrieval_conf, map_images, map_output, image_list=sorted(map_names))
+        query_local = extract_features.main(feature_conf, query_images, query_output, image_list=query_names)
+        query_global = extract_features.main(retrieval_conf, query_images, query_output, image_list=query_names)
 
     sfm_pairs = map_output / f"pairs-covis{args.num_covis}.txt"
     # Original map 2D indices are not SuperPoint indices. Match covisible map
@@ -275,11 +285,26 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--map-dir", type=Path, default=dataset_path("Indoor_map_51"))
-    parser.add_argument("--query-dir", type=Path, default=dataset_path("Indoor_query_38_38"))
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "output" / "Aachen_Hloc")
+    parser.add_argument(
+        "--map-dir", type=Path,
+        default=dataset_path("Aachen-Day-Night/seed13_60pct/database"),
+    )
+    parser.add_argument(
+        "--query-dir", type=Path,
+        default=dataset_path("Aachen-Day-Night/seed13_60pct/query"),
+    )
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "output" / "Aachen_seed13_60pct")
     parser.add_argument("--num-covis", type=int, default=20)
     parser.add_argument("--num-loc", type=int, default=10)
+    parser.add_argument(
+        "--use-local-h5", action="store_true",
+        help="Reuse and repartition existing Aachen HLoc feature H5 files.",
+    )
+    parser.add_argument(
+        "--local-h5-dir", type=Path,
+        default=dataset_path("Aachen-Day-Night/colmap_out"),
+        help="Source dataset root containing database/query/hloc_outputs.",
+    )
     arguments = parser.parse_args()
     if arguments.num_covis < 1 or arguments.num_loc < 1:
         parser.error("--num-covis and --num-loc must be positive")

@@ -405,7 +405,7 @@ def run(args):
     final_output = args.output_dir.resolve()
     for path in (map_output, query_output, final_output):
         path.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("TORCH_HOME", str(map_output / "torch_cache"))
+    # os.environ.setdefault("TORCH_HOME", str(map_output / "torch_cache"))
 
     map_names = set(model_image_names(map_model))
     if not map_names:
@@ -459,11 +459,15 @@ def run(args):
     if not sfm_pairs.stat().st_size:
         raise ValueError("No covisible map image pairs; cannot triangulate landmarks")
 
+    # 生成共视匹配文件，供 localize_sfm 建立 2D-3D 对应关系。该文件
+    # 可能已经存在于 map_output 中，但如果缺失或为空，则重新生成
     sfm_matches = map_output / f"{matcher_conf['output']}-covis{args.num_covis}.h5"
     if not sfm_matches.is_file() or not sfm_matches.stat().st_size:
         logger.info("Map covisibility matches missing; matching: %s", sfm_matches)
         match_features.main(matcher_conf, sfm_pairs, map_local, matches=sfm_matches)
 
+    # 生成参考 SfM 模型，供 localize_sfm 建立 2D-3D 对应关系。该模型
+    # 可能已经存在于 map_output 中，但如果缺失或 images.bin 为空，则重新生成
     if not (reference_sfm / "images.bin").is_file() or not (reference_sfm / "images.bin").stat().st_size:
         logger.info("Reference SfM model missing; triangulating: %s", reference_sfm)
         triangulation.main(
@@ -496,14 +500,16 @@ def run(args):
     @lru_cache(maxsize=4)
     def pair_masks(qname, mname):
         query_camera = query_camera_by_name[qname]
-        return covis_warp.compute_pair_masks(
-            qname, mname, estimated_poses, map_model, query_camera, margin=args.margin)
+        return covis_warp.compute_pair_masks( # 这一步耗时较多
+            # qname, mname, estimated_poses, map_model, query_camera, margin=args.margin)
+            # ！！！以前的时候用错sfm模型了，应该从新的sfm模型中读取3D点，来进行共视掩膜计算
+            qname, mname, estimated_poses, reference_sfm, query_camera, margin=args.margin)
 
     # 第一层几何过滤：零共享 3D 点意味着候选 map 图像与 query 没有
     # 共视支持。该候选既不进入 LightGlue，也不进入后续 PnP。
     filtered_pairs = final_output / f"pairs-query-megaloc{args.num_loc}-covis.txt"
     raw_retrieval = parse_retrieval(loc_pairs)
-    retained = {}
+    retained = {}  # 这里的retained在后续存在哪了？
     removed = 0
     for qname, candidates in raw_retrieval.items():
         good = []
@@ -568,14 +574,20 @@ if __name__ == "__main__":
     # 默认路径对应本次 Indoor 共视定位实验；也可以通过命令行替换数据集
     # 和输出目录。运行时应使用包含 PyTorch/LightGlue 依赖的 dl 环境。
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--map-dir", type=Path, default=dataset_path("Indoor_map_51"))
-    parser.add_argument("--query-dir", type=Path, default=dataset_path("Indoor_query_38_38"))
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "output" / "Indoor_127_covis" / "all_pipeline")
+    parser.add_argument(
+           "--map-dir", type=Path,
+           default=dataset_path("Aachen-Day-Night/seed13_60pct/database"),
+       )
+    parser.add_argument(
+           "--query-dir", type=Path,
+           default=dataset_path("Aachen-Day-Night/seed13_60pct/query"),
+       )
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "output" / "Aachen_seed13_60pct_covis_all_consensus" / "all_pipeline")
     parser.add_argument("--num-covis", type=int, default=20)
     parser.add_argument("--num-loc", type=int, default=10)
     parser.add_argument(
         "--estimated-poses", type=Path,
-        default=ROOT / "output/reloc3r_Indoor127_megaloc/query_poses.txt",
+        default=r"D:\project\reloc3r\output\Aachen_seed13_60pct\query_poses.txt",
         help="query 的估计 COLMAP w2c 位姿文件，不是 query 真值文件",
     )
     parser.add_argument(

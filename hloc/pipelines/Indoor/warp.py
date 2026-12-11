@@ -90,44 +90,44 @@ def project(xyz, rotation, translation, camera):
     return uv, z
 
 
-def hull_mask(points, width, height, margin):
-    """将一组投影像素点变成外扩后的布尔共视掩膜。
+# def hull_mask(points, width, height, margin):
+#     """将一组投影像素点变成外扩后的布尔共视掩膜。
 
-    先计算二维凸包并填充为二值图，再做形态学膨胀。返回数组 shape 是
-    (height, width)，True 表示保留该像素，False 表示输出时置黑。
-    ``margin`` 是像素半径，用于补偿估计位姿、重建和稀疏采样误差。
-    """
-    # 优先使用 OpenCV 的 C++ 凸包填充和膨胀；离线批量处理很多图像对时
-    # 比 Python 层逐像素操作快。无 OpenCV 时使用 SciPy/PIL 回退路径。
-    try:
-        import cv2
-    except ImportError:
-        cv2 = None
+#     先计算二维凸包并填充为二值图，再做形态学膨胀。返回数组 shape 是
+#     (height, width)，True 表示保留该像素，False 表示输出时置黑。
+#     ``margin`` 是像素半径，用于补偿估计位姿、重建和稀疏采样误差。
+#     """
+#     # 优先使用 OpenCV 的 C++ 凸包填充和膨胀；离线批量处理很多图像对时
+#     # 比 Python 层逐像素操作快。无 OpenCV 时使用 SciPy/PIL 回退路径。
+#     try:
+#         import cv2
+#     except ImportError:
+#         cv2 = None
 
-    pts = np.unique(np.round(points).astype(int), axis=0)
-    if len(pts) < 3:
-        # 少于 3 个不同像素点不能可靠构造二维区域，交给调用方处理。
-        raise ValueError("Fewer than three valid projected points; cannot form region")
-    if cv2 is not None:
-        # 求投影点凸包，并把凸多边形栅格化为 0/255 掩膜。
-        hull = cv2.convexHull(pts.astype(np.int32)).reshape(-1, 1, 2)
-        base = np.zeros((height, width), dtype=np.uint8)
-        cv2.fillConvexPoly(base, hull, 255)
-    else:
-        from scipy.spatial import ConvexHull
-        hull = pts[ConvexHull(pts).vertices]
-        base_image = PILImage.new("L", (width, height), 0)
-        ImageDraw.Draw(base_image).polygon([tuple(p) for p in hull], fill=255)
-        base = np.asarray(base_image)
-    if margin:
-        if cv2 is not None:
-            # 椭圆结构元素近似以 margin 为半径向周边膨胀区域。
-            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1))
-            base = cv2.dilate(base, kernel)
-        else:
-            from scipy.ndimage import maximum_filter
-            base = maximum_filter(base, size=2 * margin + 1)
-    return base > 0
+#     pts = np.unique(np.round(points).astype(int), axis=0)
+#     if len(pts) < 3:
+#         # 少于 3 个不同像素点不能可靠构造二维区域，交给调用方处理。
+#         raise ValueError("Fewer than three valid projected points; cannot form region")
+#     if cv2 is not None:
+#         # 求投影点凸包，并把凸多边形栅格化为 0/255 掩膜。
+#         hull = cv2.convexHull(pts.astype(np.int32)).reshape(-1, 1, 2)
+#         base = np.zeros((height, width), dtype=np.uint8)
+#         cv2.fillConvexPoly(base, hull, 255)
+#     else:
+#         from scipy.spatial import ConvexHull
+#         hull = pts[ConvexHull(pts).vertices]
+#         base_image = PILImage.new("L", (width, height), 0)
+#         ImageDraw.Draw(base_image).polygon([tuple(p) for p in hull], fill=255)
+#         base = np.asarray(base_image)
+#     if margin:
+#         if cv2 is not None:
+#             # 椭圆结构元素近似以 margin 为半径向周边膨胀区域。
+#             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin + 1, 2 * margin + 1))
+#             base = cv2.dilate(base, kernel)
+#         else:
+#             from scipy.ndimage import maximum_filter
+#             base = maximum_filter(base, size=2 * margin + 1)
+#     return base > 0
 
 
 def load_descriptors(path):
@@ -171,7 +171,8 @@ def process_pair(args, query_name, map_name, output_dir, query_cameras):
         query_name,
         map_name,
         args.poses,
-        args.map_root / "sparse/0",
+        # args.map_root / "sparse/0",
+        args.map_root / "hloc_outputs/sfm-feats-superpoint-n2048-rmax1024-covis20",
         query_camera,
         margin=args.margin,
     )
@@ -238,16 +239,16 @@ def main():
     """命令行入口：加载模型/特征、检索候选并逐对输出结果。"""
     ap = argparse.ArgumentParser(description=__doc__)
     # 数据集根目录。两者均应包含 images/、sparse/0/ 和 hloc_outputs/。
-    ap.add_argument("--map-root", type=Path, default=Path(r"D:\Datasets\Indoor_map_51"))
-    ap.add_argument("--query-root", type=Path, default=Path(r"D:\Datasets\Indoor_query_38_38"))
-    ap.add_argument("--poses", type=Path, default=ROOT / "output/reloc3r_Indoor127_megaloc/query_poses.txt")
+    ap.add_argument("--map-root", type=Path, default=Path(r"D:\Datasets\Aachen-Day-Night\colmap_out_1_5\database"))
+    ap.add_argument("--query-root", type=Path, default=Path(r"D:\Datasets\Aachen-Day-Night\colmap_out_1_5\query"))
+    ap.add_argument("--poses", type=Path, default=Path(r"D:\project\reloc3r\output\Aachen_1_5_reloc3r_plus_all_consensus_t0.7_top5\query_poses.txt"))
     # 默认处理 query 特征文件里的全部 query；指定 --query 时只处理一张。
     ap.add_argument("--query", default=None, help="process one query; by default process every query descriptor")
     # 与 --query 一起使用时可固定 map 候选，跳过 top-k 检索选择。
     ap.add_argument("--map", dest="map_name", default=None, help="with --query, optionally force one map image")
     ap.add_argument("--top-k", type=int, default=10)
     ap.add_argument("--margin", type=int, default=80, help="pixel expansion for pose/reconstruction error")
-    ap.add_argument("--output", type=Path, default=ROOT / "output/Indoor_127_covis")
+    ap.add_argument("--output", type=Path, default=ROOT / "output\Aachen_1_5_plus_covis_all_consensus")
     args = ap.parse_args()
 
     # 此处只使用 query 相机内参。不要从 query sparse/0/images.txt 取外参，
